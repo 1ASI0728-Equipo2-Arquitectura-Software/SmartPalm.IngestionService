@@ -1,10 +1,21 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Microsoft.IdentityModel.Tokens;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using SmartPalm.IngestionService.Application.Services;
+using SmartPalm.IngestionService.Application.Contracts;
+using SmartPalm.IngestionService.Application.Exceptions;
+using SmartPalm.IngestionService.Domain.Model.Commands;
+using SmartPalm.IngestionService.Domain.Model.Queries;
+using SmartPalm.IngestionService.Domain.Readings;
 using Npgsql;
 using RabbitMQ.Client;
 using Testcontainers.PostgreSql;
@@ -102,6 +113,93 @@ public class IngestionApiContainerTests : IAsyncLifetime
     {
         using var factory = CreateFactory(); using var client = factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/devices/SMART-PALM-001/sensor-readings")).StatusCode);
+    }
+
+    [DockerRequiredFact, Trait("Category", "Integration")]
+    public async Task CropAffiliations_ControlThresholdAccess_AndPreserveRoleBoundaries()
+    {
+        using var factory = CreateFactory(); using var client = factory.CreateClient();
+        await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbit.GetConnectionString()) }.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        await channel.ExchangeDeclareAsync("smartpalm.events", ExchangeType.Topic, true, false);
+        async Task Publish(string type, object payload)
+        {
+            await channel.BasicPublishAsync("smartpalm.events", type, false,
+                new BasicProperties { Persistent = true, MessageId = Guid.NewGuid().ToString(), Type = type, ContentType = "application/json" },
+                JsonSerializer.SerializeToUtf8Bytes(new { payload }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        }
+        for (var i = 0; i < 10 && await ScalarAsync("SELECT COUNT(*) FROM ingestion.agronomic_thresholds") != 5; i++)
+        {
+            await Publish("device.iot-device-registered.v1", new { edgeDeviceMacAddress = "GATEWAY-1", iotDeviceMacAddress = "DEVICE-1", plantationId = 1, ownerUserId = 42, sectorId = 7, createdAt = DateTime.UtcNow });
+            await Publish("smartpalm.identity.subscription-activated.v1", new { userId = 42, activatedAt = DateTime.UtcNow });
+            await Task.Delay(700);
+        }
+        Assert.Equal(5, await ScalarAsync("SELECT COUNT(*) FROM ingestion.agronomic_thresholds"));
+        for (var i = 0; i < 10 && await ScalarAsync("SELECT COUNT(*) FROM ingestion.account_plan_projections WHERE owner_user_id = 42 AND active") != 1; i++)
+        {
+            await Publish("smartpalm.identity.subscription-activated.v1", new { userId = 42, activatedAt = DateTime.UtcNow });
+            await Task.Delay(700);
+        }
+        await Publish("smartpalm.identity.subscription-activated.v1", new { userId = 43, activatedAt = DateTime.UtcNow });
+        for (var i = 0; i < 10 && await ScalarAsync("SELECT COUNT(*) FROM ingestion.account_plan_projections WHERE owner_user_id = 43 AND active") != 1; i++) await Task.Delay(500);
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM ingestion.account_plan_projections WHERE owner_user_id = 43 AND active"));
+        using (var scope = factory.Services.CreateScope())
+        {
+            var queries = scope.ServiceProvider.GetRequiredService<IngestionQueryService>();
+            var commands = scope.ServiceProvider.GetRequiredService<IngestionCommandService>();
+            Assert.Equal(5, (await queries.HandleAsync(new GetDeviceThresholdsQuery(42, "DEVICE-1"), CancellationToken.None)).Count);
+            var command = new UpdateAgronomicThresholdCommand("DEVICE-1", SensorType.Temperature, 5, 35, "Owner update");
+            await commands.UpdateThresholdAsync(command, 42, CancellationToken.None);
+            await Assert.ThrowsAsync<ForbiddenAccessException>(() => queries.HandleAsync(new GetDeviceThresholdsQuery(43, "DEVICE-1"), CancellationToken.None));
+            await Assert.ThrowsAsync<ForbiddenAccessException>(() => commands.UpdateThresholdAsync(command, 43, CancellationToken.None));
+        }
+        const string url = "/api/v1/devices/DEVICE-1/thresholds";
+        var patch = new { type = "Temperature", min = 5.0, max = 35.0, description = "Updated" };
+        void Authenticate(long id, string role)
+        {
+            var jwt = new JwtSecurityToken("smartpalm.identity.tests", "smartpalm.clients.tests",
+                new[] { new Claim("sub", id.ToString()), new Claim("role", role) }, expires: DateTime.UtcNow.AddMinutes(5),
+                signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtKey)), SecurityAlgorithms.HmacSha256));
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
+        }
+        Authenticate(100, "Administrator");
+        var beforeDeniedPatch = await client.GetStringAsync(url);
+        Authenticate(99, "Agronomist");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PatchAsJsonAsync(url, patch)).StatusCode);
+        Authenticate(100, "Administrator");
+        Assert.Equal(beforeDeniedPatch, await client.GetStringAsync(url));
+        Authenticate(99, "Agronomist");
+        for (var i = 0; i < 8; i++)
+        {
+            await Publish("crop.agronomist-affiliated.v1", new { affiliationId = 12, agronomistId = 99, plantationId = 1, occurredAtUtc = DateTime.UtcNow });
+            await Task.Delay(500);
+            if ((await client.GetAsync(url)).StatusCode == HttpStatusCode.OK) break;
+        }
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(url, patch)).StatusCode);
+        var values = await client.GetFromJsonAsync<ThresholdResponse[]>(url);
+        Assert.Contains(values!, value => value.Type == "Temperature" && value.Min == 5 && value.Max == 35 && value.Description == "Updated");
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM ingestion.account_plan_projections WHERE owner_user_id = 99"));
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM ingestion.agronomist_plantation_projections WHERE agronomist_id = 99 AND plantation_id = 1 AND active"));
+        Authenticate(42, "PalmGrower");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PatchAsJsonAsync(url, patch)).StatusCode);
+        Authenticate(100, "Administrator");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(url, patch)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/admin/devices/DEVICE-1/thresholds")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/admin/devices/DEVICE-1/thresholds", patch)).StatusCode);
+        Authenticate(99, "Agronomist");
+        for (var i = 0; i < 8; i++)
+        {
+            await Publish("crop.agronomist-detached.v1", new { agronomistId = 99, plantationId = 1, occurredAtUtc = DateTime.UtcNow });
+            await Task.Delay(500);
+            if ((await client.GetAsync(url)).StatusCode == HttpStatusCode.Forbidden) break;
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PatchAsJsonAsync(url, patch)).StatusCode);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM ingestion.agronomist_plantation_projections WHERE agronomist_id = 99 AND plantation_id = 1 AND active"));
     }
 
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

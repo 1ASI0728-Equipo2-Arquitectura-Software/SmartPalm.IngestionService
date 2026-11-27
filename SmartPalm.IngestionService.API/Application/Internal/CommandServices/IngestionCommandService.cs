@@ -17,6 +17,7 @@ public class IngestionCommandService(
     IGatewayAuthorizationProjectionRepository gatewayAuthorizations,
     IAuthorizedDeviceProjectionRepository authorizedDevices,
     IAccountPlanProjectionRepository plans,
+    IAgronomistPlantationProjectionRepository affiliations,
     ISectorProjectionRepository sectors,
     IUnitOfWork unitOfWork,
     IIntegrationEventWriter events)
@@ -108,6 +109,16 @@ public class IngestionCommandService(
         if (device is null) throw new KeyNotFoundException($"IoT device '{command.DeviceMac}' not found.");
         if (!device.IsActive || device.OwnerUserId != ownerUserId)
             throw new ForbiddenAccessException("IoT device is not authorized for the authenticated owner.");
+        await UpdateThresholdAsync(command, cancellationToken);
+    }
+
+    public async Task UpdateThresholdForAgronomistAsync(UpdateAgronomicThresholdCommand command, long agronomistId, CancellationToken cancellationToken)
+    {
+        var device = await authorizedDevices.FindAsync(command.DeviceMac, cancellationToken)
+            ?? throw new KeyNotFoundException($"IoT device '{command.DeviceMac}' not found.");
+        if (!device.IsActive || device.PlantationId <= 0 || agronomistId <= 0 ||
+            (await affiliations.FindAsync(agronomistId, device.PlantationId, cancellationToken))?.Active != true)
+            throw new ForbiddenAccessException("The authenticated agronomist is not affiliated with the device plantation.");
         await UpdateThresholdAsync(command, cancellationToken);
     }
 

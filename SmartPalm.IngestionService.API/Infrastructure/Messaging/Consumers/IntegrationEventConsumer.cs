@@ -35,6 +35,8 @@ internal class IntegrationEventConsumer(IServiceScopeFactory scopes, IOptions<Ra
             "device.iot-device-registered.v1",
             "crop.sector-assigned.v1",
             "crop.sector-removed.v1",
+            "crop.agronomist-affiliated.v1",
+            "crop.agronomist-detached.v1",
             "smartpalm.identity.subscription-activated.v1",
             "smartpalm.identity.subscription-cancelled.v1",
             "smartpalm.identity.user-deletion-requested.v1"
@@ -56,6 +58,8 @@ internal class IntegrationEventConsumer(IServiceScopeFactory scopes, IOptions<Ra
                     case "device.iot-device-registered.v1": await handlers.HandleAsync(id, ReadPayload<IotDeviceRegisteredIntegrationEvent>(body), token); break;
                     case "crop.sector-assigned.v1": await handlers.HandleAsync(id, ReadPayload<SectorAssignedIntegrationEvent>(body), token); break;
                     case "crop.sector-removed.v1": await handlers.HandleAsync(id, ReadPayload<SectorRemovedIntegrationEvent>(body), token); break;
+                    case "crop.agronomist-affiliated.v1": await handlers.HandleAsync(id, ReadPayload<AgronomistAffiliatedIntegrationEvent>(body), token); break;
+                    case "crop.agronomist-detached.v1": await handlers.HandleAsync(id, ReadPayload<AgronomistDetachedIntegrationEvent>(body), token); break;
                     case "smartpalm.identity.subscription-activated.v1": await handlers.HandleAsync(id, ReadPayload<SubscriptionActivatedIntegrationEvent>(body), token); break;
                     case "smartpalm.identity.subscription-cancelled.v1": await handlers.HandleAsync(id, ReadPayload<SubscriptionCancelledIntegrationEvent>(body), token); break;
                     case "smartpalm.identity.user-deletion-requested.v1": await scope.ServiceProvider

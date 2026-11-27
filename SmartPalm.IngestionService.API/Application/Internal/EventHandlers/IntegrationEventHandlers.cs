@@ -12,6 +12,7 @@ public class IntegrationEventHandlers(
     IGatewayAuthorizationProjectionRepository gateways,
     IAuthorizedDeviceProjectionRepository devices,
     IAccountPlanProjectionRepository plans,
+    IAgronomistPlantationProjectionRepository affiliations,
     IInbox inbox,
     IUnitOfWork unitOfWork)
 {
@@ -95,6 +96,19 @@ public class IntegrationEventHandlers(
             var projection = await sectors.FindAsync(message.SectorId, ct);
             if (projection is not null) sectors.Remove(projection);
         }, token);
+
+    public Task HandleAsync(Guid messageId, AgronomistAffiliatedIntegrationEvent message, CancellationToken token) =>
+        ProcessOnceAsync(messageId, "crop.agronomist-affiliated.v1", ct => ApplyAffiliationAsync(message.AgronomistId, message.PlantationId, true, message.OccurredAtUtc, ct), token);
+
+    public Task HandleAsync(Guid messageId, AgronomistDetachedIntegrationEvent message, CancellationToken token) =>
+        ProcessOnceAsync(messageId, "crop.agronomist-detached.v1", ct => ApplyAffiliationAsync(message.AgronomistId, message.PlantationId, false, message.OccurredAtUtc, ct), token);
+
+    private async Task ApplyAffiliationAsync(long agronomistId, long plantationId, bool active, DateTime occurredAtUtc, CancellationToken token)
+    {
+        var projection = await affiliations.FindAsync(agronomistId, plantationId, token);
+        if (projection is null) await affiliations.AddAsync(new AgronomistPlantationProjection(agronomistId, plantationId, active, occurredAtUtc), token);
+        else projection.Apply(active, occurredAtUtc);
+    }
 
     private async Task ProcessOnceAsync(Guid messageId, string eventType, Func<CancellationToken, Task> action, CancellationToken token)
     {

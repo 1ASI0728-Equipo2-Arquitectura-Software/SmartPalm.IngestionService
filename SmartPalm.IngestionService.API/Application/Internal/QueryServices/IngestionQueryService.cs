@@ -13,7 +13,8 @@ public class IngestionQueryService(
     ISectorProjectionRepository sectors,
     IAuthorizedDeviceProjectionRepository devices,
     IGatewayAuthorizationProjectionRepository gateways,
-    IAccountPlanProjectionRepository plans)
+    IAccountPlanProjectionRepository plans,
+    IAgronomistPlantationProjectionRepository affiliations)
 {
     public async Task<IReadOnlyList<SensorReadingResponse>> HandleAsync(GetGatewayReadingsQuery query, CancellationToken token)
     {
@@ -42,8 +43,20 @@ public class IngestionQueryService(
 
     public async Task<IReadOnlyList<ThresholdResponse>> HandleAsync(GetDeviceThresholdsQuery query, CancellationToken token)
     {
-        await RequirePlanAsync(query.OwnerUserId, token);
-        var device = await RequireDeviceAsync(query.DeviceMac, query.OwnerUserId, token);
+        AuthorizedDeviceProjection device;
+        if (query.IsAgronomist)
+        {
+            device = await devices.FindAsync(query.DeviceMac, token)
+                ?? throw new KeyNotFoundException($"IoT device '{query.DeviceMac}' not found.");
+            if (!device.IsActive || device.PlantationId <= 0 || query.OwnerUserId <= 0 ||
+                (await affiliations.FindAsync(query.OwnerUserId, device.PlantationId, token))?.Active != true)
+                throw new ForbiddenAccessException("The authenticated agronomist is not affiliated with the device plantation.");
+        }
+        else
+        {
+            await RequirePlanAsync(query.OwnerUserId, token);
+            device = await RequireDeviceAsync(query.DeviceMac, query.OwnerUserId, token);
+        }
         var values = await thresholds.ListByDeviceAsync(device.DeviceMac, token);
         if (values.Count == 0) throw new KeyNotFoundException($"IoT device '{query.DeviceMac}' not found.");
         return values.Select(value => new ThresholdResponse(value.GatewayMacAddress, value.IotDeviceMacAddress,
