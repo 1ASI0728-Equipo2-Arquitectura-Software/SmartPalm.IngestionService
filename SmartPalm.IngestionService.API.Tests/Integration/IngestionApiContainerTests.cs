@@ -40,7 +40,7 @@ public class IngestionApiContainerTests : IAsyncLifetime
                 JsonSerializer.SerializeToUtf8Bytes(new { edgeMac = "AA:BB:CC:DD:EE:01", monitoringZoneId = 1, ownerUserId = 42, credentialHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("gateway-test-key"))), createdAt = DateTime.UtcNow }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             await channel.BasicPublishAsync("smartpalm.events", "crop.sector-assigned.v1", false,
                 new BasicProperties { Persistent = true, MessageId = Guid.NewGuid().ToString(), Type = "crop.sector-assigned.v1", ContentType = "application/json" },
-                JsonSerializer.SerializeToUtf8Bytes(new { sectorId = 7, plantationId = 1, iotDeviceMacAddress = (string?)null, sectorName = "North", occurredAt = DateTime.UtcNow }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                JsonSerializer.SerializeToUtf8Bytes(new { payload = new { sectorId = 7, plantationId = 1, deviceMacAddress = (string?)null, name = "North", occurredAtUtc = DateTime.UtcNow } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             await channel.BasicPublishAsync("smartpalm.events", "smartpalm.identity.subscription-activated.v1", false,
                 new BasicProperties { Persistent = true, MessageId = Guid.NewGuid().ToString(), Type = "smartpalm.identity.subscription-activated.v1", ContentType = "application/json" },
                 JsonSerializer.SerializeToUtf8Bytes(new
@@ -83,6 +83,18 @@ public class IngestionApiContainerTests : IAsyncLifetime
             if (!published) await Task.Delay(700);
         }
         Assert.True(published, "Ingested and threshold-exceeded events were not published.");
+
+        await channel.BasicPublishAsync("smartpalm.events", "crop.sector-assigned.v1", false,
+            new BasicProperties { Persistent = true, MessageId = Guid.NewGuid().ToString(), Type = "crop.sector-assigned.v1", ContentType = "application/json" },
+            JsonSerializer.SerializeToUtf8Bytes(new { payload = new { sectorId = 8, plantationId = 1, deviceMacAddress = "smart-palm-001", name = "South", occurredAtUtc = DateTime.UtcNow } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var assigned = false;
+        for (var attempt = 0; attempt < 10 && !assigned; attempt++)
+        {
+            assigned = await ScalarAsync("SELECT COUNT(*) FROM ingestion.sector_device_projections WHERE sector_id = 8 AND iot_device_mac_address = 'SMART-PALM-001'") == 1
+                && await ScalarAsync("SELECT COUNT(*) FROM ingestion.authorized_device_projections WHERE device_mac = 'SMART-PALM-001' AND sector_id = 8") == 1;
+            if (!assigned) await Task.Delay(700);
+        }
+        Assert.True(assigned, "Crop sector assignment did not synchronize both projections.");
     }
 
     [DockerRequiredFact, Trait("Category", "Integration")]

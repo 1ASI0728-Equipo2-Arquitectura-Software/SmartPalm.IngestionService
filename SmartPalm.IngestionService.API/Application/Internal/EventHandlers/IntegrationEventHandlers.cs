@@ -81,11 +81,11 @@ public class IntegrationEventHandlers(
     public Task HandleAsync(Guid messageId, SectorAssignedIntegrationEvent message, CancellationToken token) =>
         ProcessOnceAsync(messageId, "crop.sector-assigned.v1", async ct =>
         {
-            if (message.IotDeviceMacAddress is null) return;
+            if (string.IsNullOrWhiteSpace(message.DeviceMacAddress)) return;
             var projection = await sectors.FindAsync(message.SectorId, ct);
-            if (projection is null) await sectors.AddAsync(new SectorDeviceProjection(message.SectorId, message.IotDeviceMacAddress), ct);
-            else projection.Assign(message.IotDeviceMacAddress);
-            var device = await devices.FindAsync(message.IotDeviceMacAddress, ct);
+            if (projection is null) await sectors.AddAsync(new SectorDeviceProjection(message.SectorId, message.DeviceMacAddress), ct);
+            else projection.Assign(message.DeviceMacAddress);
+            var device = await devices.FindAsync(message.DeviceMacAddress, ct);
             device?.AssignSector(message.SectorId);
         }, token);
 
