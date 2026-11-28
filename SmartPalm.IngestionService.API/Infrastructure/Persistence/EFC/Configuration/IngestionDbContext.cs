@@ -14,6 +14,7 @@ public class IngestionDbContext(DbContextOptions<IngestionDbContext> options) : 
     public DbSet<GatewayAuthorizationProjection> GatewayAuthorizationProjections => Set<GatewayAuthorizationProjection>();
     public DbSet<AuthorizedDeviceProjection> AuthorizedDeviceProjections => Set<AuthorizedDeviceProjection>();
     public DbSet<AccountPlanProjection> AccountPlanProjections => Set<AccountPlanProjection>();
+    public DbSet<AgronomistPlantationProjection> AgronomistPlantationProjections => Set<AgronomistPlantationProjection>();
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
@@ -68,6 +69,12 @@ public class IngestionDbContext(DbContextOptions<IngestionDbContext> options) : 
             entity.ToTable("account_plan_projections");
             entity.HasKey(x => x.OwnerUserId);
             entity.Property(x => x.Active).IsRequired();
+        });
+        modelBuilder.Entity<AgronomistPlantationProjection>(entity =>
+        {
+            entity.ToTable("agronomist_plantation_projections");
+            entity.HasKey(x => new { x.AgronomistId, x.PlantationId });
+            entity.HasIndex(x => x.PlantationId);
         });
         modelBuilder.Entity<InboxMessage>(entity =>
         {

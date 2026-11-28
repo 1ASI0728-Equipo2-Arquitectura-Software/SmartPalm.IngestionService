@@ -11,6 +11,9 @@ internal class AuthorizedDeviceProjectionRepository(IngestionDbContext context)
         context.AuthorizedDeviceProjections.SingleOrDefaultAsync(
             x => x.DeviceMac == SensorReading.NormalizeIdentifier(deviceMac), token);
 
+    public async Task<IReadOnlyList<AuthorizedDeviceProjection>> ListByGatewayAsync(string gatewayMac, CancellationToken token) =>
+        await context.AuthorizedDeviceProjections.AsNoTracking().Where(x => x.GatewayMac == SensorReading.NormalizeIdentifier(gatewayMac) && x.IsActive).ToArrayAsync(token);
+
     public async Task AddAsync(AuthorizedDeviceProjection projection, CancellationToken token) =>
         await context.AuthorizedDeviceProjections.AddAsync(projection, token);
 }

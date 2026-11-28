@@ -13,12 +13,16 @@ public class AgronomicThresholdController(IngestionCommandService commands, Inge
 {
     [HttpGet("{deviceMac}/thresholds")]
     public async Task<ActionResult<IReadOnlyList<ThresholdResponse>>> GetAgronomicThreshold(string deviceMac, CancellationToken token) =>
-        Ok(await queries.HandleAsync(new GetDeviceThresholdsQuery(OwnerId(), deviceMac), token));
+        Ok(User.IsInRole("Administrator")
+            ? await queries.HandleAdminAsync(new GetDeviceThresholdsQuery(0, deviceMac), token)
+            : await queries.HandleAsync(new GetDeviceThresholdsQuery(OwnerId(), deviceMac, IsAgronomist: true), token));
 
     [HttpPatch("{deviceMac}/thresholds")]
     public async Task<IActionResult> UpdateAgronomicThreshold(string deviceMac, UpdateAgronomicThresholdResource resource, CancellationToken token)
     {
-        await commands.UpdateThresholdAsync(resource.ToCommand(deviceMac), OwnerId(), token); return Ok();
+        if (User.IsInRole("Administrator")) await commands.UpdateThresholdAsync(resource.ToCommand(deviceMac), token);
+        else await commands.UpdateThresholdForAgronomistAsync(resource.ToCommand(deviceMac), OwnerId(), token);
+        return Ok();
     }
 
     private long OwnerId() => long.TryParse(User.FindFirst("sub")?.Value, out var ownerId) && ownerId > 0

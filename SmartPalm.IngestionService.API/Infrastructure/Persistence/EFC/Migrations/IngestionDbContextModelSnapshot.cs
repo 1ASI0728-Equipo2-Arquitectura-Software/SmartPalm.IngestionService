@@ -46,6 +46,17 @@ namespace SmartPalm.IngestionService.Infrastructure.Persistence.Migrations
                     b.ToTable("account_plan_projections", "ingestion");
                 });
 
+            modelBuilder.Entity("SmartPalm.IngestionService.Domain.Readings.AgronomistPlantationProjection", b =>
+                {
+                    b.Property<long>("AgronomistId").HasColumnType("bigint").HasColumnName("agronomist_id");
+                    b.Property<long>("PlantationId").HasColumnType("bigint").HasColumnName("plantation_id");
+                    b.Property<bool>("Active").HasColumnType("boolean").HasColumnName("active");
+                    b.Property<DateTime>("OccurredAtUtc").HasColumnType("timestamp with time zone").HasColumnName("occurred_at_utc");
+                    b.HasKey("AgronomistId", "PlantationId").HasName("pk_agronomist_plantation_projections");
+                    b.HasIndex("PlantationId").HasDatabaseName("ix_agronomist_plantation_projections_plantation_id");
+                    b.ToTable("agronomist_plantation_projections", "ingestion");
+                });
+
             modelBuilder.Entity("SmartPalm.IngestionService.Domain.Readings.AgronomicThreshold", b =>
                 {
                     b.Property<long>("Id")
