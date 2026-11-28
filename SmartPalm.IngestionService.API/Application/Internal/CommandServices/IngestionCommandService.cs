@@ -87,7 +87,9 @@ public class IngestionCommandService(
                     reading.Value, threshold.Min, threshold.Max, reading.MeasuredAt));
             }
             events.Enqueue("ingestion.sensor-readings-ingested.v1", new SensorReadingsIngestedIntegrationEvent(
-                batch.Id, gateway, entities.Length, command.SyncedAt, DateTime.UtcNow));
+                batch.Id, gateway, entities.Length, command.SyncedAt, DateTime.UtcNow,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    "smartpalm.ingestion.gateway-generation.v1:" + authorization.CredentialHash.Trim().ToUpperInvariant())))));
             await unitOfWork.SaveChangesAsync(transactionToken);
             return new IngestionResult(batch.Id, entities.Length, Duplicate: false);
         }, cancellationToken);

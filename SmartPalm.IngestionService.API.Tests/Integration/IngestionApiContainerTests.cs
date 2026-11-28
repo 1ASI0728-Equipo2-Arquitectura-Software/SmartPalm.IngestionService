@@ -39,6 +39,8 @@ public class IngestionApiContainerTests : IAsyncLifetime
         await using var connection = await new ConnectionFactory { Uri = new Uri(_rabbit.GetConnectionString()) }.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync();
         await channel.ExchangeDeclareAsync("smartpalm.events", ExchangeType.Topic, true, false);
+        var eventQueue = await channel.QueueDeclareAsync();
+        await channel.QueueBindAsync(eventQueue.QueueName, "smartpalm.events", "ingestion.sensor-readings-ingested.v1");
 
         var seeded = false;
         for (var attempt = 0; attempt < 10 && !seeded; attempt++)
@@ -94,6 +96,15 @@ public class IngestionApiContainerTests : IAsyncLifetime
             if (!published) await Task.Delay(700);
         }
         Assert.True(published, "Ingested and threshold-exceeded events were not published.");
+        var publishedEvent = await channel.BasicGetAsync(eventQueue.QueueName, true);
+        Assert.NotNull(publishedEvent);
+        var eventJson = Encoding.UTF8.GetString(publishedEvent.Body.Span);
+        using var ingestedEvent = JsonDocument.Parse(eventJson);
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("gateway-test-key")));
+        var expectedTag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("smartpalm.ingestion.gateway-generation.v1:" + digest)));
+        Assert.Equal(expectedTag, ingestedEvent.RootElement.GetProperty("generationTag").GetString());
+        Assert.DoesNotContain("gateway-test-key", eventJson);
+        Assert.DoesNotContain(digest, eventJson);
 
         await channel.BasicPublishAsync("smartpalm.events", "crop.sector-assigned.v1", false,
             new BasicProperties { Persistent = true, MessageId = Guid.NewGuid().ToString(), Type = "crop.sector-assigned.v1", ContentType = "application/json" },
