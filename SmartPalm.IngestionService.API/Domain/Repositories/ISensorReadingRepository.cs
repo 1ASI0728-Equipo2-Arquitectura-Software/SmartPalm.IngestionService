@@ -11,4 +11,5 @@ public interface ISensorReadingRepository
     Task<IReadOnlyList<SensorReading>> ListByGatewayAsync(long ownerUserId, string gatewayMac, DateTime from, DateTime to, string? deviceMac, int page, int size, CancellationToken cancellationToken);
     Task<IReadOnlyList<SensorReading>> ListByDeviceAsync(long ownerUserId, string deviceMac, DateTime from, DateTime to, int page, int size, CancellationToken cancellationToken);
     Task<IReadOnlyList<SensorReading>> LatestByDeviceAsync(long ownerUserId, string deviceMac, CancellationToken cancellationToken);
+    Task<int> DeleteDeviceDataAsync(string deviceMac, CancellationToken cancellationToken) => Task.FromResult(0);
 }
