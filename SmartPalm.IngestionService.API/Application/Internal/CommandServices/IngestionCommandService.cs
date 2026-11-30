@@ -124,6 +124,9 @@ public class IngestionCommandService(
         await UpdateThresholdAsync(command, cancellationToken);
     }
 
+    public Task<int> DeleteDeviceDataAsync(string deviceMac, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteAsync(token => readings.DeleteDeviceDataAsync(deviceMac, token), cancellationToken);
+
     private static string Fingerprint(string gateway, IngestSensorReadingsCommand command)
     {
         var canonical = new StringBuilder(gateway).Append('|').Append(command.SyncedAt.ToUniversalTime().Ticks);

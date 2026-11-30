@@ -42,6 +42,15 @@ internal class SensorReadingRepository(IngestionDbContext context) : ISensorRead
         var normalized = SensorReading.NormalizeIdentifier(device);
         return await context.SensorReadings.AsNoTracking().Where(x => x.IotDeviceMacAddress == normalized).GroupBy(x => x.Type).Select(g => g.OrderByDescending(x => x.MeasuredAt).First()).ToArrayAsync(token);
     }
+    public async Task<int> DeleteDeviceDataAsync(string device, CancellationToken token)
+    {
+        var normalized = SensorReading.NormalizeIdentifier(device);
+        var deletedReadings = await context.SensorReadings.Where(x => x.IotDeviceMacAddress == normalized).ExecuteDeleteAsync(token);
+        await context.Thresholds.Where(x => x.IotDeviceMacAddress == normalized).ExecuteDeleteAsync(token);
+        await context.AuthorizedDeviceProjections.Where(x => x.DeviceMac == normalized).ExecuteDeleteAsync(token);
+        await context.SectorDeviceProjections.Where(x => x.IotDeviceMacAddress == normalized).ExecuteDeleteAsync(token);
+        return deletedReadings;
+    }
     private static void ValidatePage(int page, int size) { if (page <= 0 || size is <= 0 or > 10000) throw new ArgumentOutOfRangeException(nameof(page), "Page and size must be positive; size cannot exceed 10000."); }
     private static DateTime Utc(DateTime value) => value == DateTime.MinValue || value == DateTime.MaxValue ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
 }

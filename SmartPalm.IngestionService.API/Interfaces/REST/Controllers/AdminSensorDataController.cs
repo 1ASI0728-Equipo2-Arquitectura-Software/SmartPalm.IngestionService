@@ -15,4 +15,10 @@ public class AdminSensorDataController(IngestionCommandService commands, Ingesti
     public async Task<ActionResult<IReadOnlyList<ThresholdResponse>>> GetDeviceThresholds(string deviceMac, CancellationToken token) => Ok(await queries.HandleAdminAsync(new GetDeviceThresholdsQuery(0, deviceMac), token));
     [HttpPatch("{deviceMac}/thresholds")]
     public async Task<IActionResult> UpdateDeviceThreshold(string deviceMac, UpdateAgronomicThresholdResource resource, CancellationToken token) { await commands.UpdateThresholdAsync(resource.ToCommand(deviceMac), token); return Ok(); }
+    [HttpDelete("{deviceMac}/sensor-readings")]
+    public async Task<IActionResult> DeleteDeviceSensorReadings(string deviceMac, CancellationToken token)
+    {
+        var deletedReadings = await commands.DeleteDeviceDataAsync(deviceMac, token);
+        return Ok(new { deviceMac, deletedReadings });
+    }
 }
