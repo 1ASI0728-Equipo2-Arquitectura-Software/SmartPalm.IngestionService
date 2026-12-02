@@ -17,6 +17,7 @@ public class IngestionCommandService(
     IGatewayAuthorizationProjectionRepository gatewayAuthorizations,
     IAuthorizedDeviceProjectionRepository authorizedDevices,
     IAccountPlanProjectionRepository plans,
+    IAgronomistPlantationProjectionRepository affiliations,
     ISectorProjectionRepository sectors,
     IUnitOfWork unitOfWork,
     IIntegrationEventWriter events)
@@ -86,7 +87,9 @@ public class IngestionCommandService(
                     reading.Value, threshold.Min, threshold.Max, reading.MeasuredAt));
             }
             events.Enqueue("ingestion.sensor-readings-ingested.v1", new SensorReadingsIngestedIntegrationEvent(
-                batch.Id, gateway, entities.Length, command.SyncedAt, DateTime.UtcNow));
+                batch.Id, gateway, entities.Length, command.SyncedAt, DateTime.UtcNow,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    "smartpalm.ingestion.gateway-generation.v1:" + authorization.CredentialHash.Trim().ToUpperInvariant())))));
             await unitOfWork.SaveChangesAsync(transactionToken);
             return new IngestionResult(batch.Id, entities.Length, Duplicate: false);
         }, cancellationToken);
@@ -110,6 +113,19 @@ public class IngestionCommandService(
             throw new ForbiddenAccessException("IoT device is not authorized for the authenticated owner.");
         await UpdateThresholdAsync(command, cancellationToken);
     }
+
+    public async Task UpdateThresholdForAgronomistAsync(UpdateAgronomicThresholdCommand command, long agronomistId, CancellationToken cancellationToken)
+    {
+        var device = await authorizedDevices.FindAsync(command.DeviceMac, cancellationToken)
+            ?? throw new KeyNotFoundException($"IoT device '{command.DeviceMac}' not found.");
+        if (!device.IsActive || device.PlantationId <= 0 || agronomistId <= 0 ||
+            (await affiliations.FindAsync(agronomistId, device.PlantationId, cancellationToken))?.Active != true)
+            throw new ForbiddenAccessException("The authenticated agronomist is not affiliated with the device plantation.");
+        await UpdateThresholdAsync(command, cancellationToken);
+    }
+
+    public Task<int> DeleteDeviceDataAsync(string deviceMac, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteAsync(token => readings.DeleteDeviceDataAsync(deviceMac, token), cancellationToken);
 
     private static string Fingerprint(string gateway, IngestSensorReadingsCommand command)
     {
